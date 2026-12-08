@@ -16,6 +16,7 @@ local CONFIG = {
     MinStaffRank    = 1,
     EspColor        = Color3.fromRGB(0, 255, 140),
     EspMaxDist      = 2000,
+    XrayAlpha       = 0.72,
 }
 
 --============================= CLEANUP ===============================
@@ -46,8 +47,8 @@ local function new(class, props, parent)
     if parent then o.Parent = parent end
     return o
 end
-local function corner(o, r) new("UICorner", {CornerRadius = UDim.new(0, r or 8)}, o) end
-local function stroke(o, col, t) new("UIStroke", {Color = col or C.stroke, Thickness = t or 1}, o) end
+local function corner(o, r) return new("UICorner", {CornerRadius = UDim.new(0, r or 8)}, o) end
+local function stroke(o, col, t) return new("UIStroke", {Color = col or C.stroke, Thickness = t or 1}, o) end
 
 --============================== NOTIFY ===============================
 local gui
@@ -102,7 +103,6 @@ new("TextLabel", {
     Text = "SQL Panel  —  Free", TextXAlignment = Enum.TextXAlignment.Left,
 }, titlebar)
 
--- traffic lights
 local function light(x, col, cb)
     local b = new("TextButton", {
         Size = UDim2.fromOffset(12, 12), Position = UDim2.fromOffset(x, 13),
@@ -114,7 +114,6 @@ light(14, Color3.fromRGB(255, 95, 87), function() gui.Enabled = false end)
 light(32, Color3.fromRGB(255, 189, 46), function() win.Size = UDim2.fromOffset(600, 38) end)
 light(50, Color3.fromRGB(40, 200, 64), function() win.Size = UDim2.fromOffset(600, 470) end)
 
--- drag
 do
     local dragging, start, origin
     titlebar.InputBegan:Connect(function(i)
@@ -133,7 +132,6 @@ do
     end))
 end
 
--- sidebar + content
 local sidebar = new("Frame", {
     Size = UDim2.new(0, 148, 1, -46), Position = UDim2.new(0, 0, 0, 40),
     BackgroundColor3 = C.side, BorderSizePixel = 0,
@@ -237,11 +235,10 @@ local function makePage()
 end
 
 local function makeTitle(page, text)
-    local l = new("TextLabel", {
+    return new("TextLabel", {
         Size = UDim2.new(1, 0, 0, 22), BackgroundTransparency = 1, Font = Enum.Font.GothamBold,
         TextSize = 13, TextColor3 = C.txtDim, Text = text, TextXAlignment = Enum.TextXAlignment.Left,
     }, page)
-    return l
 end
 
 --=========================== TABS SYSTEM =============================
@@ -270,7 +267,8 @@ end
 --====================== STATE / UTILS ================================
 local state = {
     noclip = false, fly = false, flySpeed = 50, invisible = false,
-    esp = false, antivc = false, realistic = false, target = nil,
+    esp = false, xray = false, antivc = false, realistic = false, target = nil,
+    aim = false, aimHold = false, aimTarget = false, aimFov = 220, aimSmooth = 0.35,
 }
 
 local function char() return LP.Character end
@@ -295,6 +293,12 @@ local function distTo(plr)
     if a and b then return math.floor((a.Position - b.Position).Magnitude) end
     return -1
 end
+local function headOf(plr)
+    local c = plr.Character
+    local h = c and c:FindFirstChild("Head")
+    if h then return h end
+    return c and c:FindFirstChild("HumanoidRootPart")
+end
 
 --============================= PLAYER ================================
 local pPlayer = addTab("Player", 0)
@@ -305,12 +309,10 @@ end)
 
 makeToggle(pPlayer, "Noclip", false, function(v) state.noclip = v end)
 
--- FLY
-local flyBV, flyBG
+local flyBV
 local function stopFly()
     state.fly = false
     if flyBV then flyBV:Destroy(); flyBV = nil end
-    if flyBG then flyBG:Destroy(); flyBG = nil end
     local h = hum(); if h then h.PlatformStand = false end
 end
 local function startFly()
@@ -410,7 +412,73 @@ refreshList()
 keep(Players.PlayerAdded:Connect(function() task.wait(0.5) refreshList() end))
 keep(Players.PlayerRemoving:Connect(function() task.wait(0.5) refreshList() end))
 
-local pGame = addTab("Game", 1)
+--============================= AIMBOT ===============================
+local pAim = addTab("Aimbot", 1)
+makeTitle(pAim, "Verrouillage caméra")
+
+new("TextLabel", {
+    Size = UDim2.new(1, 0, 0, 40), BackgroundTransparency = 1, Font = Enum.Font.Gotham,
+    TextSize = 11, TextColor3 = C.txtDim, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left,
+    Text = "Pivote la caméra vers la tête. En 3e personne sans shift-lock, ton tir ne suivra pas : joue en 1re personne ou active le shift-lock.",
+}, pAim)
+
+local fovCircle = new("Frame", {
+    Size = UDim2.fromOffset(440, 440), Position = UDim2.new(0.5, 0, 0.5, 0),
+    AnchorPoint = Vector2.new(0.5, 0.5), BackgroundTransparency = 1, BorderSizePixel = 0, Visible = false,
+}, gui)
+new("UICorner", {CornerRadius = UDim.new(1, 0)}, fovCircle)
+stroke(fovCircle, C.accent, 1)
+
+local function setFov(v)
+    state.aimFov = v
+    fovCircle.Size = UDim2.fromOffset(v * 2, v * 2)
+end
+
+local aimToggle
+aimToggle = makeToggle(pAim, "Aimbot", false, function(v)
+    state.aim = v
+    fovCircle.Visible = v and true or false
+    notify(v and "Aimbot ON" or "Aimbot OFF")
+end)
+
+makeToggle(pAim, "Maintenir clic droit pour viser", false, function(v) state.aimHold = v end)
+makeToggle(pAim, "Priorité à la cible sélectionnée", false, function(v) state.aimTarget = v end)
+makeToggle(pAim, "Afficher le cercle de FOV", true, function(v)
+    fovCircle.Visible = v and state.aim
+end)
+makeSlider(pAim, "Champ de visée (px)", 40, 600, 220, setFov)
+makeSlider(pAim, "Douceur", 5, 100, 35, function(v) state.aimSmooth = v / 100 end)
+
+keep(RunService.RenderStepped:Connect(function()
+    if not state.aim then return end
+    if state.aimHold and not UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then return end
+    local cam = Workspace.CurrentCamera
+    local center = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
+    local pool
+    if state.aimTarget and state.target and state.target.Parent and state.target.Character then
+        pool = {state.target}
+    else
+        pool = allPlayers()
+    end
+    local best, bestD = nil, state.aimFov
+    for _, plr in ipairs(pool) do
+        local part = headOf(plr)
+        if part then
+            local sp, on = cam:WorldToViewportPoint(part.Position)
+            if sp.Z > 0 then
+                local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+                if d < bestD then best, bestD = part.Position, d end
+            end
+        end
+    end
+    if best then
+        local goal = CFrame.lookAt(cam.CFrame.Position, best)
+        cam.CFrame = cam.CFrame:Lerp(goal, math.clamp(state.aimSmooth, 0.01, 1))
+    end
+end))
+
+--============================== GAME ================================
+local pGame = addTab("Game", 2)
 
 makeTitle(pGame, "Staff")
 makeButton(pGame, "Se TP à la base du staff", function()
@@ -513,7 +581,7 @@ makeButton(pGame, "Avatar Glitch (Big Black + Fly libre)", function()
 end)
 
 --============================= ANTI VC ==============================
-local pVc = addTab("Anti-VC", 2)
+local pVc = addTab("Anti-VC", 3)
 makeTitle(pVc, "Anti ban Voice Chat")
 new("TextLabel", {
     Size = UDim2.new(1, 0, 0, 46), BackgroundTransparency = 1, Font = Enum.Font.Gotham,
@@ -556,7 +624,7 @@ end)
 makeButton(pVc, "Fix Voice immédiat", function() vcFix(); notify("VoiceChat relancé") end)
 
 --============================== TROLL ===============================
-local pTroll = addTab("Troll", 3)
+local pTroll = addTab("Troll", 4)
 
 local function targetPlayer()
     if state.target and state.target.Parent then return state.target end
@@ -605,34 +673,35 @@ makeButton(pTroll, "Téléporter la cible vers moi", function()
 end)
 
 --=============================== ESP ================================
-local pEsp = addTab("ESP", 4)
+local pEsp = addTab("ESP", 5)
 local espObjs = {}
 
 local function clearEsp()
     for plr, o in pairs(espObjs) do
-        for _, inst in ipairs(o) do pcall(function() inst:Destroy() end) end
+        pcall(function() o.bb:Destroy() end)
+        pcall(function() o.hl:Destroy() end)
         espObjs[plr] = nil
     end
 end
+
 local function addEsp(plr)
     local c = plr.Character
     local r = c and c:FindFirstChild("HumanoidRootPart")
     if not r then return end
     local bb = new("BillboardGui", {Size = UDim2.fromOffset(180, 34), StudsOffset = Vector3.new(0, 3.4, 0),
         AlwaysOnTop = true, MaxDistance = CONFIG.EspMaxDist}, r)
-    local name = new("TextLabel", {Size = UDim2.new(1, 0, 0, 16), BackgroundTransparency = 1,
-        Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = C.EspColor,
+    new("TextLabel", {Size = UDim2.new(1, 0, 0, 16), BackgroundTransparency = 1,
+        Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = CONFIG.EspColor,
         TextStrokeTransparency = 0.4, Text = plr.Name}, bb)
     local info = new("TextLabel", {Size = UDim2.new(1, 0, 0, 14), Position = UDim2.new(0, 0, 0, 16),
         BackgroundTransparency = 1, Font = Enum.Font.Gotham, TextSize = 10,
         TextColor3 = C.txt, TextStrokeTransparency = 0.5, Text = "..."}, bb)
-    local hl = new("Highlight", {Parent = c, FillColor = C.EspColor, FillTransparency = 0.75,
-        OutlineColor = C.EspColor, OutlineTransparency = 0}, c)
-    espObjs[plr] = {bb, hl}
-    return info
+    local hl = new("Highlight", {Parent = c, FillColor = CONFIG.EspColor, FillTransparency = 0.75,
+        OutlineColor = CONFIG.EspColor, OutlineTransparency = 0}, c)
+    espObjs[plr] = {bb = bb, hl = hl, info = info}
 end
 
-makeToggle(pEsp, "ESP All (noms + distance en studs)", false, function(v)
+makeToggle(pEsp, "ESP All (noms + distance, à travers les murs)", false, function(v)
     state.esp = v
     if not v then clearEsp() return end
     for _, plr in ipairs(allPlayers()) do addEsp(plr) end
@@ -643,26 +712,56 @@ makeToggle(pEsp, "ESP All (noms + distance en studs)", false, function(v)
                 local c = plr.Character
                 if c and c:FindFirstChild("HumanoidRootPart") then
                     if not espObjs[plr] then addEsp(plr) end
-                    local info = espObjs[plr] and espObjs[plr][1]:FindFirstChildOfClass("TextLabel")
-                    local second = espObjs[plr] and espObjs[plr][1]:FindFirstChild("TextLabel")
+                    local o = espObjs[plr]
                     local d = distTo(plr)
-                    if second then second.Text = d .. " studs" end
-                    if d > CONFIG.EspMaxDist and d >= 0 then
-                        espObjs[plr][1].Enabled = false
-                    elseif espObjs[plr] then
-                        espObjs[plr][1].Enabled = true
+                    if o then
+                        o.info.Text = (d >= 0 and (d .. " studs") or "?")
+                        o.bb.Enabled = (d < CONFIG.EspMaxDist)
                     end
                 end
             end
         end
     end)
 end)
+
 makeButton(pEsp, "Rafraîchir l'ESP", function()
     if state.esp then clearEsp(); for _, plr in ipairs(allPlayers()) do addEsp(plr) end end
 end)
 
+makeTitle(pEsp, "Voir à travers les murs")
+local xraySaved = {}
+local function isCharPart(p)
+    local m = p:FindFirstAncestorOfClass("Model")
+    return m ~= nil and Players:GetPlayerFromCharacter(m) ~= nil
+end
+
+makeToggle(pEsp, "X-Ray murs (décor translucide)", false, function(v)
+    state.xray = v
+    if v then
+        task.spawn(function()
+            local n = 0
+            for _, d in ipairs(Workspace:GetDescendants()) do
+                if not state.xray then break end
+                if d:IsA("BasePart") and d.Transparency < 1 and not isCharPart(d) then
+                    xraySaved[d] = d.LocalTransparencyModifier
+                    d.LocalTransparencyModifier = CONFIG.XrayAlpha
+                    n += 1
+                end
+                if n % 400 == 0 then task.wait() end
+            end
+            notify("X-Ray : " .. n .. " partie(s)")
+        end)
+    else
+        for part, val in pairs(xraySaved) do
+            pcall(function() part.LocalTransparencyModifier = val end)
+        end
+        xraySaved = {}
+        notify("X-Ray OFF")
+    end
+end)
+
 --============================= INSPECTOR =============================
-local pInsp = addTab("Inspector", 5)
+local pInsp = addTab("Inspector", 6)
 makeTitle(pInsp, "Avatar Inspector")
 
 local inspList = new("ScrollingFrame", {Size = UDim2.new(1, 0, 0, 120), BackgroundTransparency = 1,
@@ -728,7 +827,7 @@ end)
 makeButton(pInsp, "Rafraîchir la liste", function() refreshInsp() end)
 
 --============================== TARGET ==============================
-local pTarg = addTab("Target", 6)
+local pTarg = addTab("Target", 7)
 makeTitle(pTarg, "Target People")
 
 local targList = new("ScrollingFrame", {Size = UDim2.new(1, 0, 0, 140), BackgroundTransparency = 1,
@@ -816,7 +915,7 @@ makeButton(pTarg, "Retirer le beacon", function()
 end)
 
 --============================== OTHER ===============================
-local pOther = addTab("Autres", 7)
+local pOther = addTab("Autres", 8)
 makeTitle(pOther, "Scripts externes")
 
 local function loadRemote(url, name)
@@ -848,7 +947,7 @@ tabBtns["Player"].TextColor3 = C.txt
 
 keep(UIS.InputBegan:Connect(function(i, gp)
     if gp then return end
-    if i.KeyCode == Enum.KeyCode.RightShift then
+    if i.KeyCode == Enum.KeyCode.Tab then
         gui.Enabled = not gui.Enabled
     end
 end))
@@ -864,5 +963,5 @@ LP.CharacterAdded:Connect(function(c)
     end
 end)
 
-notify("SQL Panel chargé — RightShift pour masquer")
+notify("SQL Panel chargé — Tab pour masquer")
 print("[SQL Panel] loaded")
