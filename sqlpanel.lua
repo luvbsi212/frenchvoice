@@ -10,22 +10,24 @@ local CAS           = game:GetService("ContextActionService")
 local VIM           = game:GetService("VirtualInputManager")
 local LP            = Players.LocalPlayer
 
---============================== CONFIG ===============================
 local CONFIG = {
-    StaffBaseCFrame = CFrame.new(0, 60, 0),      -- <<< A MODIFIER
+    StaffBaseCFrame = CFrame.new(0, 60, 0),
     StaffKeywords   = {"staff","modo","moderateur","moderator","admin","owner","gérant","gerant"},
-    StaffGroupId    = 0,                          -- <<< groupe staff (0 = désactivé)
+    StaffGroupId    = 0,
     MinStaffRank    = 1,
     EspColor        = Color3.fromRGB(0, 255, 140),
     EspMaxDist      = 2000,
     XrayAlpha       = 0.72,
 }
 
-local mouseRel = getgenv().mousemoverel or (type(mousemoverel) == "function" and mousemoverel) or nil
+local mouseRel  = getgenv().mousemoverel or (type(mousemoverel) == "function" and mousemoverel) or nil
+local m1click   = getgenv().mouse1click  or (type(mouse1click)  == "function" and mouse1click)  or nil
+local m1press   = getgenv().mouse1press  or (type(mouse1press)  == "function" and mouse1press)  or nil
+local m1release = getgenv().mouse1release or (type(mouse1release) == "function" and mouse1release) or nil
 
---============================= CLEANUP ===============================
-if getgenv().SQLPanelGui then pcall(function() getgenv().SQLPanelGui:Destroy() end) end
-if getgenv().SQLPanelBtn then pcall(function() getgenv().SQLPanelBtn:Destroy() end) end
+for _, k in ipairs({"SQLPanelGui","SQLPanelBtn","SQLAimGui"}) do
+    if getgenv()[k] then pcall(function() getgenv()[k]:Destroy() end) end
+end
 if getgenv().SQLPanelConns then
     for _, c in ipairs(getgenv().SQLPanelConns) do pcall(function() c:Disconnect() end) end
 end
@@ -34,7 +36,6 @@ local function keep(conn) table.insert(getgenv().SQLPanelConns, conn) return con
 pcall(function() CAS:UnbindAction("SQLToggle") end)
 pcall(function() RunService:UnbindFromRenderStep("SQLAim") end)
 
---============================== THEME ================================
 local C = {
     bg      = Color3.fromRGB(26, 26, 29),
     side    = Color3.fromRGB(32, 32, 36),
@@ -58,7 +59,6 @@ end
 local function corner(o, r) return new("UICorner", {CornerRadius = UDim.new(0, r or 8)}, o) end
 local function stroke(o, col, t) return new("UIStroke", {Color = col or C.stroke, Thickness = t or 1}, o) end
 
---============================== NOTIFY ===============================
 local gui
 local function notify(text, isErr)
     if not gui then return end
@@ -80,7 +80,6 @@ local function notify(text, isErr)
     end)
 end
 
---============================== WINDOW ===============================
 local function makeGui(name)
     local g = Instance.new("ScreenGui")
     g.Name = name; g.ResetOnSpawn = false
@@ -90,13 +89,15 @@ local function makeGui(name)
     if not ok then g.Parent = LP:WaitForChild("PlayerGui") end
     return g
 end
+
 gui = makeGui("SQLPanel")
 getgenv().SQLPanelGui = gui
-
--- bouton flottant de secours (visible seulement menu fermé)
 local guiBtn = makeGui("SQLPanelBtn")
 getgenv().SQLPanelBtn = guiBtn
 guiBtn.Enabled = false
+local aimGui = makeGui("SQLAim")
+getgenv().SQLAimGui = aimGui
+aimGui.DisplayOrder = 20
 
 local win = new("Frame", {
     Size = UDim2.fromOffset(600, 470), Position = UDim2.new(0.5, -300, 0.5, -235),
@@ -107,7 +108,6 @@ corner(win, 13); stroke(win, C.stroke, 1)
 local function setMenu(v)
     gui.Enabled = v
     guiBtn.Enabled = not v
-    if v then notify("Menu ouvert — F1 pour fermer") end
 end
 
 local reopen = new("TextButton", {
@@ -123,7 +123,6 @@ local titlebar = new("Frame", {
 }, win)
 corner(titlebar, 13)
 new("Frame", {Size = UDim2.new(1,0,0,13), Position = UDim2.new(0,0,0,25), BackgroundColor3 = C.side, BorderSizePixel = 0}, titlebar)
-
 new("TextLabel", {
     Size = UDim2.new(1, -120, 1, 0), Position = UDim2.new(0, 96, 0, 0), BackgroundTransparency = 1,
     Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = C.txt,
@@ -168,7 +167,6 @@ local content = new("Frame", {
     BackgroundTransparency = 1,
 }, win)
 
---============================== UI KIT ===============================
 local function makeButton(parent, text, cb, accent)
     local b = new("TextButton", {
         Size = UDim2.new(1, 0, 0, 32), BackgroundColor3 = accent or C.card, BorderSizePixel = 0,
@@ -234,9 +232,7 @@ local function makeSlider(parent, text, min, max, default, cb)
         pcall(cb, v)
     end
     hit.InputBegan:Connect(function(i)
-        if i.UserInputType == Enum.UserInputType.MouseButton1 then
-            sliding = true; apply(i.Position.X)
-        end
+        if i.UserInputType == Enum.UserInputType.MouseButton1 then sliding = true; apply(i.Position.X) end
     end)
     keep(UIS.InputEnded:Connect(function(i)
         if i.UserInputType == Enum.UserInputType.MouseButton1 then sliding = false end
@@ -277,7 +273,6 @@ local function makeTitle(page, text)
     }, page)
 end
 
---=========================== TABS SYSTEM =============================
 local pages, tabBtns = {}, {}
 local function addTab(name, order)
     local btn = new("TextButton", {
@@ -300,14 +295,13 @@ local function addTab(name, order)
     return page
 end
 
---====================== STATE / UTILS ================================
 local state = {
     noclip = false, fly = false, flySpeed = 60, invisible = false, invArms = true,
     esp = false, xray = false, antivc = false, realistic = false, target = nil,
-    aim = false, aimHold = false, aimPriority = false, aimTeam = true, aimWall = true,
-    aimFov = 220, aimSmooth = 0.25, aimPredict = 0, aimShoot = false,
-    aimShootDelay = 0.12, aimShootTol = 14,
-    aimMouse = (mouseRel ~= nil), current = nil,
+    aim = false, aimHold = false, aimPriority = false, aimTeam = false, aimWall = false,
+    aimForcefield = true, aimFov = 300, aimSmooth = 0.12, aimPredict = 0,
+    aimShoot = false, aimShootDelay = 0.09, aimShootAngle = 1.3, aimShowFov = true,
+    aimMouse = (mouseRel ~= nil), current = nil, locked = nil, lockedAt = 0,
 }
 
 local function char() return LP.Character end
@@ -324,7 +318,6 @@ local function allPlayers()
     for _, p in ipairs(Players:GetPlayers()) do
         if p ~= LP then table.insert(t, p) end
     end
-    table.sort(t, function(a, b) return a.Name:lower() < b.Name:lower() end)
     return t
 end
 local function distTo(plr)
@@ -332,11 +325,8 @@ local function distTo(plr)
     if a and b then return math.floor((a.Position - b.Position).Magnitude) end
     return -1
 end
-local function headOf(plr)
-    local c = plr.Character
-    local h = c and c:FindFirstChild("Head")
-    if h then return h end
-    return c and c:FindFirstChild("HumanoidRootPart")
+local function sameTeam(plr)
+    return plr.Team ~= nil and LP.Team ~= nil and plr.Team == LP.Team
 end
 
 --============================= PLAYER ================================
@@ -394,29 +384,25 @@ keep(RunService.Stepped:Connect(function()
     end
 end))
 
---============================ INVISIBLE ==============================
 local invSaved = {}
 local ARM_NAMES = {
     ["Left Arm"] = true, ["Right Arm"] = true,
     LeftUpperArm = true, RightUpperArm = true, LeftLowerArm = true,
     RightLowerArm = true, LeftHand = true, RightHand = true,
 }
-
 local function applyInvis()
     local c = char(); if not c then return end
     local h = c:FindFirstChildOfClass("Humanoid")
     if h then pcall(function() h.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None end) end
     for _, d in ipairs(c:GetDescendants()) do
         if d:IsA("BasePart") or d:IsA("Decal") or d:IsA("Texture") then
-            local isArm = state.invArms and ARM_NAMES[d.Name]
-            if not isArm then
+            if not (state.invArms and ARM_NAMES[d.Name]) then
                 if invSaved[d] == nil then invSaved[d] = d.Transparency end
                 if d.Transparency ~= 1 then d.Transparency = 1 end
             end
         end
     end
 end
-
 local function clearInvis()
     for d, t in pairs(invSaved) do
         pcall(function() if d.Parent then d.Transparency = t end end)
@@ -444,15 +430,13 @@ keep(task.spawn(function()
 end))
 
 makeTitle(pPlayer, "Joueurs du serveur")
-local listFrame = new("Frame", {Size = UDim2.new(1, 0, 0, 250), BackgroundTransparency = 1}, pPlayer)
 local listScroll = new("ScrollingFrame", {
-    Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0,
+    Size = UDim2.new(1, 0, 0, 250), BackgroundTransparency = 1, BorderSizePixel = 0,
     CanvasSize = UDim2.new(0, 0, 0, 0), ScrollBarThickness = 4, ScrollBarImageColor3 = C.stroke,
-}, listFrame)
+}, pPlayer)
 new("UIListLayout", {Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder}, listScroll)
 
 local playerRows = {}
-
 local function buildPlayerRow(plr)
     local row = new("Frame", {Size = UDim2.new(1, -8, 0, 30), BackgroundColor3 = C.card, BorderSizePixel = 0}, listScroll)
     corner(row, 7)
@@ -491,11 +475,8 @@ local function buildPlayerRow(plr)
     end)
     playerRows[plr] = {row = row, lbl = lbl}
 end
-
 local function refreshList()
-    for _, o in pairs(playerRows) do
-        if o.row then o.row:Destroy() end
-    end
+    for _, o in pairs(playerRows) do if o.row then o.row:Destroy() end end
     playerRows = {}
     local list = allPlayers()
     for _, plr in ipairs(list) do buildPlayerRow(plr) end
@@ -520,51 +501,61 @@ local pAim = addTab("Aimbot", 1)
 makeTitle(pAim, "Verrouillage")
 
 local fovCircle = new("Frame", {
-    Size = UDim2.fromOffset(440, 440), Position = UDim2.new(0.5, 0, 0.5, 0),
+    Size = UDim2.fromOffset(600, 600), Position = UDim2.new(0.5, 0, 0.5, 0),
     AnchorPoint = Vector2.new(0.5, 0.5), BackgroundTransparency = 1, BorderSizePixel = 0, Visible = false,
-}, gui)
+}, aimGui)
 new("UICorner", {CornerRadius = UDim.new(1, 0)}, fovCircle)
 stroke(fovCircle, C.accent, 1)
 
 local hud = new("TextLabel", {
-    Size = UDim2.fromOffset(460, 18), Position = UDim2.new(0.5, 0, 0.5, 232),
+    Size = UDim2.fromOffset(500, 18), Position = UDim2.new(0.5, 0, 0.5, 312),
     AnchorPoint = Vector2.new(0.5, 0), BackgroundTransparency = 1,
     Font = Enum.Font.Code, TextSize = 12, TextColor3 = C.gold,
-    TextStrokeTransparency = 0.35, Text = "", Visible = false,
-}, gui)
+    TextStrokeTransparency = 0.3, Text = "", Visible = false,
+}, aimGui)
 
 local function setFov(v)
     state.aimFov = v
     fovCircle.Size = UDim2.fromOffset(v * 2, v * 2)
 end
+local function syncFovVis()
+    fovCircle.Visible = state.aim and state.aimShowFov
+end
 
 makeToggle(pAim, "Aimbot", false, function(v)
     state.aim = v
-    fovCircle.Visible = v
+    syncFovVis()
     hud.Visible = v
-    if not v then state.current = nil; hud.Text = "" end
+    state.locked = nil
+    if not v then hud.Text = "" end
     notify(v and "Aimbot ON" or "Aimbot OFF")
 end)
 
-makeToggle(pAim, "Maintenir clic droit pour viser", false, function(v) state.aimHold = v end)
-makeToggle(pAim, "Priorité à la cible sélectionnée", false, function(v) state.aimPriority = v end)
-makeToggle(pAim, "Ignorer les coéquipiers", true, function(v) state.aimTeam = v end)
-makeToggle(pAim, "Exiger une ligne de vue", true, function(v) state.aimWall = v end)
 makeToggle(pAim, "Auto shoot", false, function(v) state.aimShoot = v; notify(v and "Auto shoot ON" or "Auto shoot OFF") end)
-
+makeToggle(pAim, "Viser seulement en clic droit", false, function(v) state.aimHold = v end)
+makeToggle(pAim, "Priorité à la cible sélectionnée", false, function(v) state.aimPriority = v end)
+makeToggle(pAim, "Ignorer les coéquipiers", false, function(v) state.aimTeam = v end)
+makeToggle(pAim, "Exiger une ligne de vue", false, function(v) state.aimWall = v end)
+makeToggle(pAim, "Ignorer les joueurs sous ForceField", true, function(v) state.aimForcefield = v end)
+makeToggle(pAim, "Afficher le cercle de FOV", true, function(v) state.aimShowFov = v; syncFovVis() end)
 if mouseRel then
     makeToggle(pAim, "Injection souris (mousemoverel)", true, function(v) state.aimMouse = v end)
-else
-    makeLabel(pAim, "mousemoverel indisponible sur cet executor : le mode caméra est utilisé.")
 end
 
-makeSlider(pAim, "Champ de visée (px)", 40, 600, 220, setFov)
-makeSlider(pAim, "Douceur (0 = instantané)", 0, 100, 25, function(v) state.aimSmooth = v / 100 end)
+makeSlider(pAim, "Champ de visée (px)", 40, 700, 300, setFov)
+makeSlider(pAim, "Douceur (0 = instantané)", 0, 100, 12, function(v) state.aimSmooth = v / 100 end)
 makeSlider(pAim, "Prédiction", 0, 100, 0, function(v) state.aimPredict = v / 100 end)
-makeSlider(pAim, "Délai de tir (ms)", 40, 600, 120, function(v) state.aimShootDelay = v / 1000 end)
-makeSlider(pAim, "Tolérance de tir (px)", 2, 60, 14, function(v) state.aimShootTol = v end)
+makeSlider(pAim, "Délai de tir (ms)", 40, 900, 90, function(v) state.aimShootDelay = v / 1000 end)
+makeSlider(pAim, "Seuil de tir (deg)", 1, 25, 13, function(v) state.aimShootAngle = v / 10 end)
 
-makeLabel(pAim, "En mode instantané + tolérance haute, le tir part dès que la cible est verrouillée. Sur Sniper Arena, garde une tolérance basse (10-16 px) pour ne pas gâcher tes balles sur du vide.")
+makeButton(pAim, "Preset RAGE", function()
+    state.aimSmooth = 0
+    state.aimShootAngle = 3.0
+    state.aimShootDelay = 0.05
+    state.aimFov = 450
+    fovCircle.Size = UDim2.fromOffset(900, 900)
+    notify("RAGE : snap total, fov 450")
+end)
 
 local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -573,10 +564,27 @@ local function isVisible(part, pos)
     local cam = Workspace.CurrentCamera
     local c = char()
     rayParams.FilterDescendantsInstances = {cam, c or cam}
-    local dir = pos - cam.CFrame.Position
-    local hit = Workspace:Raycast(cam.CFrame.Position, dir, rayParams)
+    local origin = cam.CFrame.Position
+    local hit = Workspace:Raycast(origin, pos - origin, rayParams)
     if not hit then return true end
+    if (hit.Position - origin).Magnitude < 5 then return true end
     return hit.Instance:IsDescendantOf(part.Parent)
+end
+
+local POINTS = {"Head", "UpperTorso", "Torso", "HumanoidRootPart"}
+
+local function aimPoint(plr)
+    local c = plr.Character
+    if not c then return nil end
+    local fallback = nil
+    for _, name in ipairs(POINTS) do
+        local p = c:FindFirstChild(name)
+        if p and p:IsA("BasePart") then
+            fallback = fallback or p
+            if not state.aimWall or isVisible(p, p.Position) then return p end
+        end
+    end
+    return fallback
 end
 
 local function predictPos(part)
@@ -587,105 +595,127 @@ local function predictPos(part)
     return pos + part.AssemblyLinearVelocity * (dist / 1000) * state.aimPredict
 end
 
+local function validTarget(plr)
+    local c = plr.Character
+    local h = c and c:FindFirstChildOfClass("Humanoid")
+    if not h or h.Health <= 0 then return false end
+    if state.aimTeam and sameTeam(plr) then return false end
+    if state.aimForcefield and c:FindFirstChildOfClass("ForceField") then return false end
+    return true
+end
+
 local function getTarget()
     local cam = Workspace.CurrentCamera
     local vp = cam.ViewportSize
     local center = Vector2.new(vp.X / 2, vp.Y / 2)
-    local myRoot = hrp()
     local best, bestScore = nil, math.huge
-    local pool
-    if state.aimPriority and state.target and state.target.Parent and state.target.Character then
-        pool = {state.target}
-    else
-        pool = allPlayers()
-    end
-    for _, plr in ipairs(pool) do
-        local c = plr.Character
-        local h = c and c:FindFirstChildOfClass("Humanoid")
-        if h and h.Health > 0 and not (state.aimTeam and plr.Team == LP.Team) then
-            local part = headOf(plr)
-            if part and part.Parent then
-                local pos = predictPos(part)
-                local sp, _ = cam:WorldToViewportPoint(pos)
-                if sp.Z > 0 then
-                    local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
-                    if d <= state.aimFov then
-                        if (not state.aimWall) or isVisible(part, pos) then
-                            local score = d
-                            if myRoot and state.aimPriority and plr == state.target then
-                                score = d * 0.5
-                            end
-                            if score < bestScore then
-                                bestScore = score
-                                best = {plr = plr, part = part, pos = pos, screen = d}
-                            end
-                        end
-                    end
-                end
-            end
+
+    local function consider(plr, fov)
+        if not validTarget(plr) then return end
+        local part = aimPoint(plr)
+        if not part then return end
+        local pos = predictPos(part)
+        local sp = cam:WorldToViewportPoint(pos)
+        if sp.Z <= 0 then return end
+        local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+        if d > fov then return end
+        local score = d
+        if state.aimPriority and plr == state.target then score = d * 0.35 end
+        if score < bestScore then
+            bestScore = score
+            best = {plr = plr, part = part, pos = pos, screen = d}
         end
     end
+
+    -- cible collée : on la garde tant qu'elle est valide
+    local lk = state.locked
+    if lk and lk.Parent and validTarget(lk) then
+        consider(lk, state.aimFov * 1.6)
+        if best then state.lockedAt = os.clock(); return best end
+    end
+
+    if state.aimPriority and state.target and state.target.Parent then
+        consider(state.target, state.aimFov)
+        if best then state.locked = state.target; return best end
+    end
+
+    for _, plr in ipairs(allPlayers()) do consider(plr, state.aimFov) end
+    state.locked = best and best.plr or nil
     return best
 end
 
 local lastShot = 0
 local function shoot()
-    local now = os.clock()
-    if now - lastShot < state.aimShootDelay then return end
-    lastShot = now
+    if os.clock() - lastShot < state.aimShootDelay then return end
+    lastShot = os.clock()
+    if m1click then pcall(m1click); return end
+    if m1press and m1release then
+        pcall(m1press)
+        task.delay(0.03, function() pcall(m1release) end)
+        return
+    end
     local c = char()
     local tool = c and c:FindFirstChildOfClass("Tool")
-    if tool then
-        pcall(function() tool:Activate() end)
-    else
-        local vp = Workspace.CurrentCamera.ViewportSize
-        pcall(function()
-            VIM:SendMouseButtonEvent(vp.X / 2, vp.Y / 2, 0, true, game, 0)
-            VIM:SendMouseButtonEvent(vp.X / 2, vp.Y / 2, 0, false, game, 0)
-        end)
-    end
+    if tool then pcall(function() tool:Activate() end) end
+    local vp = Workspace.CurrentCamera.ViewportSize
+    pcall(function()
+        VIM:SendMouseButtonEvent(vp.X / 2, vp.Y / 2, 0, true, game, 0)
+        VIM:SendMouseButtonEvent(vp.X / 2, vp.Y / 2, 0, false, game, 0)
+    end)
 end
 
-RunService:BindToRenderStep("SQLAim", Enum.RenderPriority.Camera.Value + 1, function()
+local function angleTo(camPos, look, target)
+    local dir = (target - camPos).Unit
+    return math.deg(math.acos(math.clamp(look:Dot(dir), -1, 1)))
+end
+
+RunService:BindToRenderStep("SQLAim", Enum.RenderPriority.Last.Value, function()
     if not state.aim then return end
+    local h = hum()
+    if not h or h.Health <= 0 then return end
     if state.aimHold and not UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
-        state.current = nil; hud.Text = ""; return
+        hud.Text = ""
+        return
     end
+
     local t = getTarget()
     state.current = t
-    if not t then hud.Text = ""; return end
+    if not t then hud.Text = "—"; return end
 
     local cam = Workspace.CurrentCamera
-    local vp = cam.ViewportSize
-    local center = Vector2.new(vp.X / 2, vp.Y / 2)
     local f = 1 - math.clamp(state.aimSmooth, 0, 0.99)
 
     if state.aimMouse and mouseRel then
+        local vp = cam.ViewportSize
         local sp = cam:WorldToViewportPoint(t.pos)
-        pcall(mouseRel, (sp.X - center.X) * f, (sp.Y - center.Y) * f)
+        pcall(mouseRel, (sp.X - vp.X / 2) * f, (sp.Y - vp.Y / 2) * f)
     else
         cam.CFrame = cam.CFrame:Lerp(CFrame.lookAt(cam.CFrame.Position, t.pos), f)
     end
 
-    local sp = cam:WorldToViewportPoint(t.pos)
-    local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
-    local h = t.plr.Character and t.plr.Character:FindFirstChildOfClass("Humanoid")
-    hud.Text = string.format("%s | %d st | %d HP | ecart %d px",
-        t.plr.Name, distTo(t.plr), h and math.floor(h.Health) or 0, math.floor(d))
+    local cam2 = Workspace.CurrentCamera
+    local ang = angleTo(cam2.CFrame.Position, cam2.CFrame.LookVector, t.pos)
+    local vp2 = cam2.ViewportSize
+    local sp2 = cam2:WorldToViewportPoint(t.pos)
+    local px = (Vector2.new(sp2.X, sp2.Y) - Vector2.new(vp2.X / 2, vp2.Y / 2)).Magnitude
+    local th = t.plr.Character and t.plr.Character:FindFirstChildOfClass("Humanoid")
 
-    if state.aimShoot and d <= state.aimShootTol then shoot() end
+    hud.Text = string.format("%s | %d st | %d hp | %.1f deg | %d px",
+        t.plr.Name, distTo(t.plr), th and math.floor(th.Health) or 0, ang, math.floor(px))
+
+    if state.aimShoot and ang <= state.aimShootAngle then
+        if not state.aimWall or isVisible(t.part, t.pos) then shoot() end
+    end
 end)
 
 --============================== GAME ================================
 local pGame = addTab("Game", 2)
-
 makeTitle(pGame, "Staff")
 makeButton(pGame, "Se TP à la base du staff", function()
     local r = hrp(); if not r then return end
     r.CFrame = CONFIG.StaffBaseCFrame + Vector3.new(0, 3, 0)
     notify("TP base staff")
 end)
-
 makeButton(pGame, "Vérifier la présence de modérateurs", function()
     local found = {}
     for _, plr in ipairs(Players:GetPlayers()) do
@@ -694,14 +724,10 @@ makeButton(pGame, "Vérifier la présence de modérateurs", function()
         for _, k in ipairs(CONFIG.StaffKeywords) do
             if n:find(k, 1, true) then hit = true break end
         end
-        if not hit and CONFIG.StaffGroupId > 0 then
-            local ok, rank = pcall(function() return plr:GetRankInGroup(CONFIG.StaffGroupId) end)
-            if ok and rank and rank >= CONFIG.MinStaffRank then hit = true end
-        end
         if hit then table.insert(found, plr.Name) end
     end
     if #found == 0 then notify("Aucun modérateur détecté", true)
-    else notify("Modos en ligne : " .. table.concat(found, ", ")) end
+    else notify("Modos : " .. table.concat(found, ", ")) end
 end)
 
 makeTitle(pGame, "Animations")
@@ -714,13 +740,9 @@ local ANIM_PACKS = {
     {"Levitation", {1092114403, 1092114923, 1092115259, 1092115395, 1092115545}},
     {"Astronaut",  {891621366, 891633237, 891627525, 891617692, 891640476}},
     {"Pirate",     {750781025, 750782847, 750783087, 750782125, 750781639}},
-    {"Knight",     {750781025, 750782847, 750783087, 750782125, 750781639}},
     {"Cartoony",   {507766666, 507777826, 507767714, 507765000, 507767968}},
     {"Toy",        {782841498, 782845736, 782842708, 782843345, 782844242}},
     {"Stylish",    {616136790, 616138447, 616139451, 616140816, 616141183}},
-    {"Superhero",  {616136790, 616138447, 616139451, 616140816, 616141183}},
-    {"Vampire",    {616136790, 616138447, 616139451, 616140816, 616141183}},
-    {"Adidas",     {616136790, 616138447, 616139451, 616140816, 616141183}},
 }
 local currentAnims = {}
 local function stopAnims()
@@ -761,7 +783,6 @@ makeToggle(pGame, "Mode Réaliste", false, function(v)
         UIS.MouseBehavior = Enum.MouseBehavior.Default
     end
 end)
-
 makeButton(pGame, "Avatar Glitch (Big Black + Fly libre)", function()
     local c, h = char(), hum()
     if not c or not h then return end
@@ -782,28 +803,16 @@ end)
 --============================= ANTI VC ==============================
 local pVc = addTab("Anti-VC", 3)
 makeTitle(pVc, "Anti ban Voice Chat")
-makeLabel(pVc, "Force le VoiceChat à rester actif, réinjecte l'entrée micro et reconnecte le canal vocal en boucle pour éviter les déconnexions / bans VC.")
-
 local function vcFix()
     pcall(function()
         local vcs = game:GetService("VoiceChatService")
         pcall(function() vcs.EnableDefaultVoice = true end)
         pcall(function() vcs:JoinVoice() end)
         local adi = LP:FindFirstChildOfClass("AudioDeviceInput")
-        if not adi then
-            adi = Instance.new("AudioDeviceInput")
-            adi.Parent = LP
-        end
+        if not adi then adi = Instance.new("AudioDeviceInput"); adi.Parent = LP end
         pcall(function() adi.Muted = false; adi.Volume = 1 end)
-        local c = char()
-        if c then
-            local cadi = c:FindFirstChildOfClass("AudioDeviceInput")
-            if not cadi then cadi = Instance.new("AudioDeviceInput"); cadi.Parent = c end
-            cadi.Muted = false
-        end
     end)
 end
-
 makeToggle(pVc, "Anti VC Ban (maintenir actif)", false, function(v)
     state.antivc = v
     if v then
@@ -812,21 +821,17 @@ makeToggle(pVc, "Anti VC Ban (maintenir actif)", false, function(v)
             while state.antivc do task.wait(3); if state.antivc then vcFix() end end
         end)
         notify("Anti VC ban ON")
-    else
-        notify("Anti VC ban OFF")
-    end
+    else notify("Anti VC ban OFF") end
 end)
 makeButton(pVc, "Fix Voice immédiat", function() vcFix(); notify("VoiceChat relancé") end)
 
 --============================== TROLL ===============================
 local pTroll = addTab("Troll", 4)
-
 local function targetPlayer()
     if state.target and state.target.Parent then return state.target end
     notify("Sélectionne une cible dans l'onglet Target", true)
     return nil
 end
-
 local function stealSkin(plr)
     local c = plr.Character
     local h = c and c:FindFirstChildOfClass("Humanoid")
@@ -837,13 +842,11 @@ local function stealSkin(plr)
         if not d then d = Players:GetHumanoidDescriptionFromUserId(plr.UserId) end
         myH:ApplyDescription(d)
     end)
-    notify(ok and ("Skin volé à " .. plr.Name) or "Échec du vol de skin", not ok)
+    notify(ok and ("Skin volé à " .. plr.Name) or "Échec", not ok)
 end
-
-makeButton(pTroll, "Skin Stealer (via Inspector)", function()
+makeButton(pTroll, "Skin Stealer", function()
     local t = targetPlayer(); if t then stealSkin(t) end
 end)
-
 makeButton(pTroll, "Téléporter la cible vers moi", function()
     local t = targetPlayer(); if not t then return end
     local r = t.Character and t.Character:FindFirstChild("HumanoidRootPart")
@@ -851,19 +854,9 @@ makeButton(pTroll, "Téléporter la cible vers moi", function()
     if r and m then r.CFrame = m.CFrame + Vector3.new(3, 0, 0) end
 end)
 
-makeButton(pTroll, "Rendre la cible invisible (local)", function()
-    local t = targetPlayer(); if not t then return end
-    local c = t.Character; if not c then return end
-    for _, p in ipairs(c:GetDescendants()) do
-        if p:IsA("BasePart") or p:IsA("Decal") then p.Transparency = 1 end
-    end
-    notify("Cible masquée : " .. t.Name)
-end)
-
 --=============================== ESP ================================
 local pEsp = addTab("ESP", 5)
 local espObjs = {}
-
 local function clearEsp()
     for plr, o in pairs(espObjs) do
         pcall(function() o.bb:Destroy() end)
@@ -871,7 +864,6 @@ local function clearEsp()
         espObjs[plr] = nil
     end
 end
-
 local function addEsp(plr)
     local c = plr.Character
     local r = c and c:FindFirstChild("HumanoidRootPart")
@@ -888,8 +880,7 @@ local function addEsp(plr)
         OutlineColor = CONFIG.EspColor, OutlineTransparency = 0}, c)
     espObjs[plr] = {bb = bb, hl = hl, info = info}
 end
-
-makeToggle(pEsp, "ESP All (noms + distance, à travers les murs)", false, function(v)
+makeToggle(pEsp, "ESP All", false, function(v)
     state.esp = v
     if not v then clearEsp() return end
     for _, plr in ipairs(allPlayers()) do addEsp(plr) end
@@ -911,19 +902,16 @@ makeToggle(pEsp, "ESP All (noms + distance, à travers les murs)", false, functi
         end
     end)
 end)
-
 makeButton(pEsp, "Rafraîchir l'ESP", function()
     if state.esp then clearEsp(); for _, plr in ipairs(allPlayers()) do addEsp(plr) end end
 end)
 
-makeTitle(pEsp, "Voir à travers les murs")
 local xraySaved = {}
 local function isCharPart(p)
     local m = p:FindFirstAncestorOfClass("Model")
     return m ~= nil and Players:GetPlayerFromCharacter(m) ~= nil
 end
-
-makeToggle(pEsp, "X-Ray murs (décor translucide)", false, function(v)
+makeToggle(pEsp, "X-Ray murs", false, function(v)
     state.xray = v
     if v then
         task.spawn(function()
@@ -937,99 +925,28 @@ makeToggle(pEsp, "X-Ray murs (décor translucide)", false, function(v)
                 end
                 if n % 400 == 0 then task.wait() end
             end
-            notify("X-Ray : " .. n .. " partie(s)")
         end)
     else
         for part, val in pairs(xraySaved) do
             pcall(function() part.LocalTransparencyModifier = val end)
         end
         xraySaved = {}
-        notify("X-Ray OFF")
     end
 end)
-
---============================= INSPECTOR =============================
-local pInsp = addTab("Inspector", 6)
-makeTitle(pInsp, "Avatar Inspector")
-
-local inspList = new("ScrollingFrame", {Size = UDim2.new(1, 0, 0, 120), BackgroundTransparency = 1,
-    CanvasSize = UDim2.new(0, 0, 0, 0), ScrollBarThickness = 4}, pInsp)
-new("UIListLayout", {Padding = UDim.new(0, 4)}, inspList)
-
-local inspOut = new("ScrollingFrame", {Size = UDim2.new(1, 0, 0, 170), BackgroundColor3 = C.card,
-    BorderSizePixel = 0, CanvasSize = UDim2.new(0, 0, 0, 0), ScrollBarThickness = 4}, pInsp)
-corner(inspOut, 8); stroke(inspOut)
-new("UIPadding", {PaddingLeft = UDim.new(0, 8), PaddingTop = UDim.new(0, 8)}, inspOut)
-local inspLayout = new("UIListLayout", {Padding = UDim.new(0, 3)}, inspOut)
-
-local function inspect(plr)
-    for _, c in ipairs(inspOut:GetChildren()) do
-        if c:IsA("TextLabel") then c:Destroy() end
-    end
-    local function line(t)
-        new("TextLabel", {Size = UDim2.new(1, -8, 0, 16), BackgroundTransparency = 1,
-            Font = Enum.Font.Code, TextSize = 11, TextColor3 = C.txt,
-            Text = t, TextXAlignment = Enum.TextXAlignment.Left}, inspOut)
-    end
-    line("== " .. plr.Name .. " ==")
-    local c = plr.Character
-    if not c then line("hors ligne / pas de perso") return end
-    for _, a in ipairs(c:GetChildren()) do
-        if a:IsA("Accessory") then
-            local id = a:FindFirstChildOfClass("SpecialMesh") and "mesh" or "?"
-            line("accessoire : " .. a.AccessoryType.Name .. " [" .. id .. "]")
-        elseif a:IsA("Shirt") then line("shirt id : " .. a.ShirtTemplate)
-        elseif a:IsA("Pants") then line("pants id : " .. a.PantsTemplate)
-        end
-    end
-    local h = c:FindFirstChildOfClass("Humanoid")
-    if h then
-        for _, part in ipairs({h:FindFirstChild("Head"), c:FindFirstChild("UpperTorso")}) do
-            if part then
-                line("couleur " .. part.Name .. " : " .. tostring(part.Color))
-            end
-        end
-    end
-    inspOut.CanvasSize = UDim2.new(0, 0, 0, inspLayout.AbsoluteContentSize.Y + 12)
-end
-
-local function refreshInsp()
-    for _, c in ipairs(inspList:GetChildren()) do
-        if c:IsA("TextButton") then c:Destroy() end
-    end
-    for _, plr in ipairs(allPlayers()) do
-        local b = new("TextButton", {Size = UDim2.new(1, -6, 0, 26), BackgroundColor3 = C.card,
-            BorderSizePixel = 0, Font = Enum.Font.GothamMedium, TextSize = 11,
-            TextColor3 = C.txt, Text = plr.Name, TextXAlignment = Enum.TextXAlignment.Left}, inspList)
-        corner(b, 6)
-        new("UIPadding", {PaddingLeft = UDim.new(0, 8)}, b)
-        b.MouseButton1Click:Connect(function() inspect(plr) end)
-    end
-    inspList.CanvasSize = UDim2.new(0, 0, 0, #allPlayers() * 30)
-end
-refreshInsp()
-
-makeButton(pInsp, "Porter la tenue inspectée", function()
-    local t = targetPlayer(); if t then stealSkin(t) end
-end)
-makeButton(pInsp, "Rafraîchir la liste", function() refreshInsp() end)
 
 --============================== TARGET ==============================
-local pTarg = addTab("Target", 7)
-makeTitle(pTarg, "Target People")
-
-local targList = new("ScrollingFrame", {Size = UDim2.new(1, 0, 0, 140), BackgroundTransparency = 1,
+local pTarg = addTab("Target", 6)
+local targList = new("ScrollingFrame", {Size = UDim2.new(1, 0, 0, 180), BackgroundTransparency = 1,
     CanvasSize = UDim2.new(0, 0, 0, 0), ScrollBarThickness = 4}, pTarg)
 new("UIListLayout", {Padding = UDim.new(0, 4)}, targList)
 
-local targInfo = new("Frame", {Size = UDim2.new(1, 0, 0, 92), BackgroundColor3 = C.card, BorderSizePixel = 0}, pTarg)
-corner(targInfo, 8); stroke(targInfo)
 local targLabel = new("TextLabel", {
-    Size = UDim2.new(1, -20, 1, -16), Position = UDim2.fromOffset(10, 8), BackgroundTransparency = 1,
+    Size = UDim2.new(1, 0, 0, 60), BackgroundColor3 = C.card, BorderSizePixel = 0,
     Font = Enum.Font.Code, TextSize = 11, TextColor3 = C.txt, TextWrapped = true,
     TextXAlignment = Enum.TextXAlignment.Left, TextVerticalAlignment = Enum.TextVerticalAlignment.Top,
     Text = "Aucune cible sélectionnée.",
-}, targInfo)
+}, pTarg)
+corner(targLabel, 8); stroke(targLabel)
 
 local beacon
 local function setTarget(plr)
@@ -1040,26 +957,9 @@ local function setTarget(plr)
         beacon = new("Highlight", {Parent = c, FillColor = C.gold,
             FillTransparency = 0.7, OutlineColor = C.gold, OutlineTransparency = 0}, c)
     end
-    local age = "?"
-    pcall(function() age = math.floor(plr.AccountAge) .. " jours" end)
-    local rank = 0
-    if CONFIG.StaffGroupId > 0 then
-        pcall(function() rank = plr:GetRankInGroup(CONFIG.StaffGroupId) end)
-    end
-    local h = c and c:FindFirstChildOfClass("Humanoid")
-    targLabel.Text = table.concat({
-        "Nom        : " .. plr.Name,
-        "Display    : " .. plr.DisplayName,
-        "UserId     : " .. plr.UserId,
-        "Compte     : " .. age,
-        "Grade grp  : " .. rank,
-        "Team       : " .. (plr.Team and plr.Team.Name or "aucune"),
-        "Distance   : " .. distTo(plr) .. " studs",
-        "Santé      : " .. (h and math.floor(h.Health) or "?"),
-    }, "\n")
+    targLabel.Text = plr.Name .. " | " .. distTo(plr) .. " st | " .. plr.UserId
     notify("Cible : " .. plr.Name)
 end
-
 local function refreshTarg()
     for _, c in ipairs(targList:GetChildren()) do
         if c:IsA("TextButton") then c:Destroy() end
@@ -1075,57 +975,27 @@ local function refreshTarg()
     targList.CanvasSize = UDim2.new(0, 0, 0, #allPlayers() * 30)
 end
 refreshTarg()
+keep(Players.PlayerAdded:Connect(function() task.wait(0.5) refreshTarg() end))
+keep(Players.PlayerRemoving:Connect(function() task.wait(0.5) refreshTarg() end))
 
-local function refreshInfo()
-    local t = state.target
-    if t and t.Parent then setTarget(t) else targLabel.Text = "Aucune cible sélectionnée." end
-end
-keep(task.spawn(function()
-    while gui.Parent do task.wait(1); pcall(refreshInfo) end
-end))
-
-makeButton(pTarg, "Suivre la cible (TP en boucle)", function()
-    local t = targetPlayer(); if not t then return end
-    task.spawn(function()
-        for _ = 1, 60 do
-            if state.target ~= t then break end
-            local r = t.Character and t.Character:FindFirstChild("HumanoidRootPart")
-            local m = hrp()
-            if r and m then m.CFrame = r.CFrame + Vector3.new(0, 2, 4) end
-            task.wait(0.4)
-        end
-    end)
-end)
-makeButton(pTarg, "Retirer le beacon", function()
+makeButton(pTarg, "Retirer la cible", function()
     if beacon then pcall(function() beacon:Destroy() end); beacon = nil end
     state.target = nil
     targLabel.Text = "Aucune cible sélectionnée."
 end)
 
 --============================== OTHER ===============================
-local pOther = addTab("Autres", 8)
-makeTitle(pOther, "Scripts externes")
-
+local pOther = addTab("Autres", 7)
 local function loadRemote(url, name)
     notify("Chargement " .. name .. "...")
-    local ok, err = pcall(function()
-        loadstring(game:HttpGet(url))()
-    end)
+    local ok = pcall(function() loadstring(game:HttpGet(url))() end)
     notify(ok and (name .. " chargé") or ("Échec " .. name), not ok)
-    if not ok then warn(err) end
 end
-
 makeButton(pOther, "Infinity Yield", function()
     loadRemote("https://raw.githubusercontent.com/EdgeIY/infiniteyield/master/source", "Infinity Yield")
 end)
 makeButton(pOther, "Nameless Admin", function()
     loadRemote("https://raw.githubusercontent.com/NotApro/nameless/main/nameless", "Nameless Admin")
-end)
-makeButton(pOther, "ORCA", function()
-    loadRemote("https://raw.githubusercontent.com/ORCA-HQ/ORCA/main/ORCA.lua", "ORCA")
-end)
-makeButton(pOther, "Rejoindre le Discord du panel", function()
-    pcall(function() game:GetService("GuiService"):OpenUrl("https://discord.gg/askvenice") end)
 end)
 
 --============================= STARTUP ==============================
@@ -1133,7 +1003,6 @@ pPlayer.Visible = true
 tabBtns["Player"].BackgroundColor3 = C.card
 tabBtns["Player"].TextColor3 = C.txt
 
--- F1 : bind prioritaire, sink pour empêcher le jeu de le bouffer
 CAS:BindActionAtPriority("SQLToggle", function(_, st)
     if st == Enum.UserInputState.Begin then
         setMenu(not gui.Enabled)
@@ -1141,8 +1010,6 @@ CAS:BindActionAtPriority("SQLToggle", function(_, st)
     end
     return Enum.ContextActionResult.Pass
 end, false, 3000, Enum.KeyCode.F1)
-
-keep(UIS.WindowFocused:Connect(function() end))
 
 LP.CharacterAdded:Connect(function(c)
     c:WaitForChild("Humanoid")
